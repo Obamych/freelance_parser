@@ -3,7 +3,7 @@ import sqlite3
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-DATABASE = Path(__file__).with_name("orders.sqlite3")
+DATABASE = Path(__file__).resolve().parents[1] / "orders.sqlite3"
 
 def order_columns(connection):
     return [column[1] for column in connection.execute("PRAGMA table_info(orders)")]
@@ -227,14 +227,14 @@ def set_notification_filters(chat_id, source=None, keywords=None, database=DATAB
         raise ValueError("Выбери Kwork, Freelance.ru или обе биржи.")
     if keywords is not None:
         if len(keywords) > 300:
-            raise ValueError("Для ключевых слов доступно не больше 300 символов.")
+            raise ValueError("Список слов должен быть не длиннее 300 символов.")
         words = []
         for word in keywords.split(","):
             word = " ".join(word.split())
             if word and word.casefold() not in [value.casefold() for value in words]:
                 words.append(word)
         if keywords and not words:
-            raise ValueError("Укажи хотя бы одно слово или фразу. Для очистки используй /keywords_clear.")
+            raise ValueError("Укажи хотя бы одно слово или фразу. Чтобы убрать фильтр, отправь /keywords_clear.")
         if len(words) > 10:
             raise ValueError("Укажи не больше 10 слов или фраз через запятую.")
         keywords = ", ".join(words)

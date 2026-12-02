@@ -6,11 +6,11 @@ from typing import Literal
 from urllib.parse import parse_qsl
 from fastapi import Depends, FastAPI, Header, HTTPException, Path as PathParam, Query
 from fastapi.responses import FileResponse, RedirectResponse
-from api import SOURCES, change_favorite, get_orders, list_favorites
-from config import get_bot_token
+from settings.config import get_bot_token
+from web.api import SOURCES, change_favorite, get_orders, list_favorites
 
 app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
-ASSETS = Path(__file__).with_name("miniapp_static")
+ASSETS = Path(__file__).resolve().parents[1] / "miniapp_static"
 
 def telegram_user(init_data: str = Header(default="", alias="X-Telegram-Init-Data")):
     token = get_bot_token()

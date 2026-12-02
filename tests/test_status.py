@@ -6,11 +6,11 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import Mock, patch
 import requests
-import api
-import bot
-import parser
-import worker
-from storage import read_status, update_status
+from web import api
+from telegram_bot import bot
+from collector import parser
+from collector import worker
+from database.storage import read_status, update_status
 
 class StatusTests(unittest.TestCase):
     def setUp(self):
@@ -25,13 +25,13 @@ class StatusTests(unittest.TestCase):
                 raise requests.HTTPError(response=response)
             return Mock(text="page")
 
-        with patch("parser.requests.get", side_effect=get):
-            with patch("parser.parse_kwork", return_value=[("Заказ", "https://kwork.ru/projects/1", None)]):
-                with patch("parser.parse_freelance", return_value=[]):
+        with patch("collector.parser.requests.get", side_effect=get):
+            with patch("collector.parser.parse_kwork", return_value=[("Заказ", "https://kwork.ru/projects/1", None)]):
+                with patch("collector.parser.parse_freelance", return_value=[]):
                     return parser.main(self.database)
 
     def status_reply(self):
-        with patch("bot.requests.get", return_value=Mock(json=lambda: read_status(self.database))):
+        with patch("telegram_bot.bot.requests.get", return_value=Mock(json=lambda: read_status(self.database))):
             return bot.reply_messages("/status")[0]["text"]
 
     def test_old_database_without_status_is_supported(self):
@@ -63,7 +63,7 @@ class StatusTests(unittest.TestCase):
         self.assertIn("Kwork: Ошибка HTTP 401", self.status_reply())
 
     def test_total_failure_is_recorded_without_a_fake_success(self):
-        with patch("parser.requests.get", side_effect=requests.ConnectionError):
+        with patch("collector.parser.requests.get", side_effect=requests.ConnectionError):
             self.assertFalse(parser.main(self.database))
         collection = read_status(self.database)["collection"]
         self.assertIsNone(collection["added"])
@@ -74,9 +74,9 @@ class StatusTests(unittest.TestCase):
         def save(name, values, database=None):
             update_status(name, values, self.database)
 
-        with patch("worker.update_status", side_effect=save):
-            with patch("worker.run_cycle", side_effect=requests.ConnectionError):
-                with patch("worker.sleep", side_effect=KeyboardInterrupt):
+        with patch("collector.worker.update_status", side_effect=save):
+            with patch("collector.worker.run_cycle", side_effect=requests.ConnectionError):
+                with patch("collector.worker.sleep", side_effect=KeyboardInterrupt):
                     with self.assertRaises(KeyboardInterrupt):
                         worker.run_worker("0:LOCAL_TEST", 42, 10)
         state = read_status(self.database)["worker"]
@@ -92,16 +92,16 @@ class StatusTests(unittest.TestCase):
         text = self.status_reply()
         self.assertIn("01.01.2020 13:00 МСК", text)
         self.assertIn("Отправлено уведомлений за этот цикл: 2", text)
-        self.assertIn("Время следующего сбора уже прошло", text)
-        with patch("bot.status_message", return_value={"text": text}):
+        self.assertIn("Сбор уже должен был начаться", text)
+        with patch("telegram_bot.bot.status_message", return_value={"text": text}):
             self.assertEqual(bot.reply_messages("Статус"), [{"text": text}])
 
     def test_unavailable_api_has_a_readable_reply(self):
-        with patch("bot.requests.get", side_effect=requests.ConnectionError):
-            self.assertIn("Не удалось получить состояние", bot.status_message()["text"])
+        with patch("telegram_bot.bot.requests.get", side_effect=requests.ConnectionError):
+            self.assertIn("Не удалось загрузить статус", bot.status_message()["text"])
 
     def test_api_returns_503_when_database_is_unreadable(self):
-        with patch("api.read_status", side_effect=sqlite3.DatabaseError):
+        with patch("web.api.read_status", side_effect=sqlite3.DatabaseError):
             with self.assertRaises(api.HTTPException) as error:
                 api.get_status()
         self.assertEqual(error.exception.status_code, 503)

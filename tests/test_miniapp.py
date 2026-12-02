@@ -13,8 +13,8 @@ from time import monotonic, sleep, time
 from unittest.mock import patch
 from urllib.parse import urlencode
 import requests
-import bot
-from storage import read_orders, save_orders, set_favorite
+from telegram_bot import bot
+from database.storage import read_orders, save_orders, set_favorite
 
 TOKEN = "0:LOCAL_TEST"
 
@@ -29,10 +29,9 @@ class MiniAppTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         directory = Path(cls.enterClassContext(TemporaryDirectory()))
-        project = Path(__file__).resolve().parent
-        for name in ("miniapp.py", "api.py", "storage.py", "config.py"):
-            shutil.copyfile(project / name, directory / name)
-        shutil.copytree(project / "miniapp_static", directory / "miniapp_static")
+        project = Path(__file__).resolve().parents[1]
+        for folder in ("web", "database", "settings", "miniapp_static"):
+            shutil.copytree(project / folder, directory / folder, ignore=shutil.ignore_patterns("__pycache__"))
         cls.database = directory / "orders.sqlite3"
         save_orders([
             ("Скрипт Python", "https://kwork.ru/projects/1", "500 ₽", "Описание", "2026-11-27T12:00:00", "open"),
@@ -44,7 +43,7 @@ class MiniAppTests(unittest.TestCase):
             port = listener.getsockname()[1]
         cls.address = f"http://127.0.0.1:{port}"
         process = subprocess.Popen(
-            [sys.executable, "-B", "-m", "uvicorn", "miniapp:app", "--port", str(port)],
+            [sys.executable, "-B", "-m", "uvicorn", "web.miniapp:app", "--port", str(port)],
             cwd=directory, env={**os.environ, "BOT_TOKEN": TOKEN},
             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
         )

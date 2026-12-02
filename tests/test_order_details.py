@@ -3,9 +3,9 @@ import sqlite3
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
-import bot
-import parser
-from storage import notification_urls, prepare_notifications, read_orders, save_orders, set_favorite
+from telegram_bot import bot
+from collector import parser
+from database.storage import notification_urls, prepare_notifications, read_orders, save_orders, set_favorite
 
 class OrderDetailsTests(unittest.TestCase):
     def setUp(self):
@@ -27,7 +27,7 @@ class OrderDetailsTests(unittest.TestCase):
         set_favorite(42, 2, True, self.database)
         saved = read_orders(self.database, favorite_chat=42)[0]
         self.assertEqual(saved["status"], "inactive")
-        self.assertIn("Состояние при последнем сборе: неактивен", bot.order_card(saved)["text"])
+        self.assertIn("Статус при последнем сборе: неактивен", bot.order_card(saved)["text"])
 
     def test_freelance_description_and_absolute_date_without_guessed_status(self):
         html = '''<article class="task-card">
@@ -40,7 +40,7 @@ class OrderDetailsTests(unittest.TestCase):
         self.assertEqual(order[3:], ("Сделать новую обложку...", "2026-11-27T12:54:00", "unknown"))
         card = bot.order_card({"title": order[0], "url": order[1], "published_at": order[4]})
         self.assertIn("27.11.2026 12:54 (время площадки)", card["text"])
-        self.assertIn("Состояние при последнем сборе: неизвестно", card["text"])
+        self.assertIn("Статус при последнем сборе: неизвестно", card["text"])
 
     def test_schema_upgrade_preserves_saved_order_and_found_time(self):
         connection = sqlite3.connect(self.database)
@@ -74,7 +74,7 @@ class OrderDetailsTests(unittest.TestCase):
         self.assertEqual(order["status"], "open")
         self.assertFalse(order["is_current"])
         card = bot.order_card(order)
-        self.assertIn("Закрытие не подтверждено", card["text"])
+        self.assertIn("Неизвестно, закрылся ли он", card["text"])
 
     def test_stale_favorite_and_description_length_are_explicit(self):
         save_orders([("Python", "https://kwork.ru/projects/1", None, "x" * 5000, None, "unknown")], self.database)
@@ -85,8 +85,8 @@ class OrderDetailsTests(unittest.TestCase):
         connection.close()
         self.assertEqual(read_orders(self.database), [])
         card = bot.order_card(read_orders(self.database, favorite_chat=42)[0])
-        self.assertIn("Свежей проверки нет больше суток", card["text"])
+        self.assertIn("Заказ проверяли больше суток назад", card["text"])
         self.assertLess(len(card["text"]), 4096)
-        self.assertIn("x" * 700 + "…", card["text"])
+        self.assertIn("x" * 700 + "...", card["text"])
 if __name__ == "__main__":
     unittest.main()

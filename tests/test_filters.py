@@ -5,10 +5,10 @@ from io import StringIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import Mock, patch
-import api
-import bot
-import worker
-from storage import (
+from web import api
+from telegram_bot import bot
+from collector import worker
+from database.storage import (
     get_notification_settings, notification_urls, read_orders, save_orders,
     set_notification_filters, set_notifications_paused,
 )
@@ -51,10 +51,10 @@ class FilterTests(unittest.TestCase):
         self.assertTrue(worker.matches_notifications({"url": "https://freelance.ru/task/view/1", "title": "Дизайн"}, {"source": "all", "keywords": ""}))
 
     def prepare_worker(self):
-        self.enterContext(patch("worker.collect_orders", return_value=True))
-        self.enterContext(patch("worker.requests.get", side_effect=lambda url, timeout, params=None: Mock(json=lambda: read_orders(self.database))))
-        self.enterContext(patch("worker.sleep"))
-        send = self.enterContext(patch("worker.telegram", return_value={"message_id": 1}))
+        self.enterContext(patch("collector.worker.collect_orders", return_value=True))
+        self.enterContext(patch("collector.worker.requests.get", side_effect=lambda url, timeout, params=None: Mock(json=lambda: read_orders(self.database))))
+        self.enterContext(patch("collector.worker.sleep"))
+        send = self.enterContext(patch("collector.worker.telegram", return_value={"message_id": 1}))
         save_orders([], self.database)
         worker.run_cycle("0:LOCAL_TEST", 42, self.database)
         return send
@@ -98,10 +98,10 @@ class FilterTests(unittest.TestCase):
     def test_delivery_uses_filters_and_can_send_newly_matching_pending_orders(self):
         def orders_response(url, timeout, params=None):
             return Mock(json=lambda: read_orders(self.database))
-        with patch("worker.collect_orders", return_value=True):
-            with patch("worker.requests.get", side_effect=orders_response):
-                with patch("worker.telegram", return_value={"message_id": 1}) as send:
-                    with patch("worker.sleep"):
+        with patch("collector.worker.collect_orders", return_value=True):
+            with patch("collector.worker.requests.get", side_effect=orders_response):
+                with patch("collector.worker.telegram", return_value={"message_id": 1}) as send:
+                    with patch("collector.worker.sleep"):
                         save_orders([], self.database)
                         worker.run_cycle("0:LOCAL_TEST", 42, self.database)
                         save_orders([
@@ -118,18 +118,18 @@ class FilterTests(unittest.TestCase):
                         self.assertEqual(worker.run_cycle("0:LOCAL_TEST", 42, self.database), 1)
                         self.assertEqual(worker.run_cycle("0:LOCAL_TEST", 42, self.database), 0)
                         self.assertEqual(send.call_count, 3)
-                        with patch("api.read_orders", return_value=read_orders(self.database)):
+                        with patch("web.api.read_orders", return_value=read_orders(self.database)):
                             self.assertEqual(len(api.find_orders("", "")), 3)
 
     def test_bot_settings_buttons_and_commands_use_api(self):
         settings = {"paused": False, "source": "kwork", "keywords": "Python"}
-        with patch("bot.get_chat_id", return_value=42):
-            with patch("bot.requests.get", return_value=Mock(status_code=200, json=lambda: settings)):
+        with patch("telegram_bot.bot.get_chat_id", return_value=42):
+            with patch("telegram_bot.bot.requests.get", return_value=Mock(status_code=200, json=lambda: settings)):
                 reply = bot.reply_messages("Настройки", 42)[0]
                 self.assertIn("Биржи: Kwork", reply["text"])
                 self.assertIn("Ключевые слова: Python", reply["text"])
                 self.assertEqual(reply["reply_markup"], bot.SETTINGS_MENU)
-            with patch("bot.requests.post", return_value=Mock(status_code=200, json=lambda: settings)) as post:
+            with patch("telegram_bot.bot.requests.post", return_value=Mock(status_code=200, json=lambda: settings)) as post:
                 bot.reply_messages("Только Freelance.ru", 42)
                 self.assertEqual(post.call_args.kwargs["params"], {"source": "freelance"})
                 bot.reply_messages("/sources all", 42)
@@ -140,12 +140,12 @@ class FilterTests(unittest.TestCase):
                 self.assertEqual(post.call_args.kwargs["params"], {"keywords": ""})
 
     def test_other_chat_cannot_change_filters(self):
-        with patch("bot.get_chat_id", return_value=42):
-            with patch("bot.requests.post") as post:
+        with patch("telegram_bot.bot.get_chat_id", return_value=42):
+            with patch("telegram_bot.bot.requests.post") as post:
                 self.assertIn("Настройки доступны", bot.reply_messages("/keywords Python", 43)[0]["text"])
             post.assert_not_called()
-        with patch("api.get_chat_id", return_value=42):
-            with patch("api.set_notification_filters") as save:
+        with patch("web.api.get_chat_id", return_value=42):
+            with patch("web.api.set_notification_filters") as save:
                 with self.assertRaises(api.HTTPException) as error:
                     api.change_notification_filters(43, "all", "")
             save.assert_not_called()
@@ -154,8 +154,8 @@ class FilterTests(unittest.TestCase):
     def test_bad_keyword_input_shows_help_or_validation_error(self):
         self.assertIn("/keywords Blender", bot.reply_messages("Ключевые слова", 42)[0]["text"])
         self.assertIn("300", bot.reply_messages("/keywords " + "x" * 301, 42)[0]["text"])
-        with patch("bot.get_chat_id", return_value=42):
-            with patch("bot.requests.post", return_value=Mock(status_code=400, json=lambda: {"detail": "Не больше 10 фраз"})):
+        with patch("telegram_bot.bot.get_chat_id", return_value=42):
+            with patch("telegram_bot.bot.requests.post", return_value=Mock(status_code=400, json=lambda: {"detail": "Не больше 10 фраз"})):
                 self.assertEqual(bot.reply_messages("/keywords abc", 42)[0]["text"], "Не больше 10 фраз")
 if __name__ == "__main__":
     unittest.main()

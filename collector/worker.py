@@ -4,10 +4,10 @@ import sqlite3
 from datetime import datetime, timedelta, timezone
 from time import monotonic, sleep
 import requests
-from bot import format_found_at, order_card, telegram
-from config import get_api_url, get_bot_token, get_chat_id, get_collect_interval
-from parser import main as collect_orders
-from storage import DATABASE, get_notification_settings, mark_notified, notification_urls, notifications_paused, prepare_notifications, update_status
+from collector.parser import main as collect_orders
+from database.storage import DATABASE, get_notification_settings, mark_notified, notification_urls, notifications_paused, prepare_notifications, update_status
+from settings.config import get_api_url, get_bot_token, get_chat_id, get_collect_interval
+from telegram_bot.bot import format_found_at, order_card, telegram
 
 def matches_notifications(order, settings):
     prefixes = {"kwork": "https://kwork.ru/", "freelance": "https://freelance.ru/"}
@@ -25,11 +25,11 @@ def worker_status(database=DATABASE, **values):
 def run_cycle(token, chat_id, database=DATABASE):
     worker_status(database, phase="collecting", sent=0, error=None, next_run=None)
     if not collect_orders(database):
-        print("Сбор не удался. Отправка отложена до следующего цикла.")
+        print("Не удалось собрать заказы. Попробую при следующем сборе.")
         worker_status(database, phase="error", error="Не удалось собрать и сохранить заказы.")
         return 0
     if prepare_notifications(chat_id, database):
-        print("Начальный список сохранён. Уведомления начнутся с новых заказов.")
+        print("Первый список сохранён. Бот пришлёт только новые заказы.")
         worker_status(database, phase="finished")
         return 0
     if notifications_paused(chat_id, database):
@@ -51,7 +51,7 @@ def run_cycle(token, chat_id, database=DATABASE):
         settings = get_notification_settings(chat_id, database)
         if settings["paused"]:
             worker_status(database, phase="paused")
-            print("Рассылка приостановлена. Отправлено в этом цикле:", sent)
+            print("Уведомления на паузе. Уже отправлено за этот сбор:", sent)
             return sent
         if not matches_notifications(order, settings):
             continue

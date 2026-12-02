@@ -5,7 +5,7 @@ from datetime import datetime, timezone
 from urllib.parse import urljoin, urlsplit
 import requests
 from bs4 import BeautifulSoup
-from storage import DATABASE, read_status, save_orders, update_status
+from database.storage import DATABASE, read_status, save_orders, update_status
 
 KWORK_URL = "https://kwork.ru/projects"
 FREELANCE_URL = "https://freelance.ru/task"

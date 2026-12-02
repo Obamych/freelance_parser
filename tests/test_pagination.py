@@ -3,19 +3,19 @@ from contextlib import redirect_stdout
 from io import StringIO
 from unittest.mock import Mock, patch
 import requests
-import bot
+from telegram_bot import bot
 
 class PaginationTests(unittest.TestCase):
     def setUp(self):
         self.enterContext(patch.dict(bot.PAGES, {}, clear=True))
-        self.enterContext(patch("bot.sleep"))
+        self.enterContext(patch("telegram_bot.bot.sleep"))
         self.enterContext(redirect_stdout(StringIO()))
         self.orders = [{
             "title": f"Python {number}", "url": f"https://kwork.ru/projects/{number}",
             "source": "Kwork", "budget": "500 ₽",
         } for number in range(1, 13)]
-        self.get = self.enterContext(patch("bot.requests.get", return_value=Mock(json=lambda: self.orders)))
-        self.send = self.enterContext(patch("bot.telegram", return_value={"message_id": 100}))
+        self.get = self.enterContext(patch("telegram_bot.bot.requests.get", return_value=Mock(json=lambda: self.orders)))
+        self.send = self.enterContext(patch("telegram_bot.bot.telegram", return_value={"message_id": 100}))
 
     def first_page(self, text="/latest", chat_id=42):
         replies = bot.reply_messages(text, chat_id)
@@ -46,7 +46,7 @@ class PaginationTests(unittest.TestCase):
         bot.show_more("0:LOCAL_TEST", self.callback(second_last))
         cards = self.sent_cards()
         self.assertEqual(len(cards), 12)
-        self.assertIn("Заказы в этом списке закончились", cards[-1]["text"])
+        self.assertIn("Больше заказов нет", cards[-1]["text"])
         self.assertEqual(len(cards[-1]["reply_markup"]["inline_keyboard"]), 1)
         links = [card["reply_markup"]["inline_keyboard"][0][0]["url"] for card in cards]
         self.assertEqual(len(set(links)), 12)
@@ -64,7 +64,7 @@ class PaginationTests(unittest.TestCase):
                     last = self.sent_cards()[-1]
                 self.assertEqual(len(self.sent_cards()), count)
                 self.assertEqual(len(last["reply_markup"]["inline_keyboard"]), 1)
-                self.assertIn("Заказы в этом списке закончились", last["text"])
+                self.assertIn("Больше заказов нет", last["text"])
 
     def test_search_source_and_snapshot_survive_later_api_changes(self):
         first = self.first_page("/search Python")
@@ -137,7 +137,7 @@ class PaginationTests(unittest.TestCase):
         self.assertIn("не найдены", bot.reply_messages("/search missing", 42)[0]["text"])
         self.assertNotIn(42, bot.PAGES)
         self.get.side_effect = requests.ConnectionError
-        self.assertIn("Не удалось получить", bot.reply_messages("/latest", 42)[0]["text"])
+        self.assertIn("Не удалось загрузить", bot.reply_messages("/latest", 42)[0]["text"])
 
     def test_invalid_callback_and_markup_edit_failure_do_not_break_browsing(self):
         first = self.first_page()

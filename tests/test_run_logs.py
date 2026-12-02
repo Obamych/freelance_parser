@@ -6,8 +6,8 @@ from io import StringIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
-import run
-from run_logs import close_logger, hide_secrets, make_logger
+from scripts import run
+from scripts.run_logs import close_logger, hide_secrets, make_logger
 
 class LogTests(unittest.TestCase):
     def setUp(self):
@@ -31,8 +31,8 @@ class LogTests(unittest.TestCase):
             encoding="utf-8",
         )
         output = StringIO()
-        with patch("run.PROJECT", self.directory), patch("run.get_bot_token", return_value=token), redirect_stdout(output):
-            process = run.start_process("child.py")
+        with patch("scripts.run.PROJECT", self.directory), patch("scripts.run.get_bot_token", return_value=token), redirect_stdout(output):
+            process = run.start_process("child")
             try:
                 process.wait(timeout=10)
             finally:

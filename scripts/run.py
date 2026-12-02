@@ -10,14 +10,14 @@ from threading import Thread
 from time import monotonic, sleep
 from urllib.parse import urlsplit
 import requests
-from backup import make_backup
-from config import (
+from database.backup import make_backup
+from scripts.run_logs import close_logger, copy_output, hide_secrets, make_logger
+from settings.config import (
     API_HOST, get_api_port, get_api_url, get_bot_token,
     get_chat_id, get_collect_interval,
 )
-from run_logs import close_logger, copy_output, hide_secrets, make_logger
 
-PROJECT = Path(__file__).resolve().parent
+PROJECT = Path(__file__).resolve().parents[1]
 
 def check_settings():
     port = get_api_port()
@@ -40,20 +40,21 @@ def check_settings():
             ) from None
     return f"http://{API_HOST}:{port}"
 
-def start_process(filename):
+def start_process(module):
     environment = os.environ.copy()
     environment["PYTHONUNBUFFERED"] = "1"
-    logger = make_logger(PROJECT / "logs", Path(filename).stem)
+    name = module.rsplit(".", 1)[-1]
+    logger = make_logger(PROJECT / "logs", name)
     try:
         process = subprocess.Popen(
-            [sys.executable, "-X", "utf8", str(PROJECT / filename)],
+            [sys.executable, "-X", "utf8", "-m", module],
             cwd=PROJECT, env=environment, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
             text=True, encoding="utf-8", errors="replace",
         )
     except BaseException:
         close_logger(logger)
         raise
-    process.output_thread = Thread(target=copy_output, args=(process, logger, Path(filename).stem, get_bot_token()), daemon=True)
+    process.output_thread = Thread(target=copy_output, args=(process, logger, name, get_bot_token()), daemon=True)
     try:
         process.output_thread.start()
     except BaseException:
@@ -121,12 +122,12 @@ def main():
         backup = make_backup(PROJECT / "orders.sqlite3")
         report("Резервная копия: " + str(backup) if backup else "Базы пока нет. Она создастся при первом сборе.", logger)
         report("Запускаю API...", logger)
-        api = start_process("api.py")
+        api = start_process("web.api")
         processes.append(("API", api))
         wait_for_api(api, address)
         report(f"API готов. Список заказов: {address}/", logger)
-        processes.append(("Бот", start_process("bot.py")))
-        processes.append(("Автосбор", start_process("worker.py")))
+        processes.append(("Бот", start_process("telegram_bot.bot")))
+        processes.append(("Автосбор", start_process("collector.worker")))
         report("Парсер запущен. Открой бота в Telegram. Чтобы остановить программу, нажми Ctrl+C.", logger)
         watch_processes(processes)
     except KeyboardInterrupt:

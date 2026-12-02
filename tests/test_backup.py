@@ -4,8 +4,8 @@ import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
-from backup import check_backup, make_backup
-from storage import (
+from database.backup import check_backup, make_backup
+from database.storage import (
     favorite_urls, get_notification_settings, notification_urls, prepare_notifications,
     read_orders, save_orders, set_favorite, set_notification_filters,
 )
@@ -61,7 +61,7 @@ class BackupTests(unittest.TestCase):
     def test_failed_copy_preserves_old_backups_and_removes_partial_file(self):
         self.create_database()
         original = make_backup(self.database)
-        with patch("backup.check_backup", side_effect=sqlite3.DatabaseError("Проверка не прошла")):
+        with patch("database.backup.check_backup", side_effect=sqlite3.DatabaseError("Проверка не прошла")):
             with self.assertRaises(sqlite3.DatabaseError):
                 make_backup(self.database)
         self.assertTrue(original.exists())
@@ -77,7 +77,7 @@ class BackupTests(unittest.TestCase):
     def test_timeout_preserves_old_copies(self):
         self.create_database()
         original = make_backup(self.database)
-        with patch("backup.monotonic", side_effect=[0, 21]):
+        with patch("database.backup.monotonic", side_effect=[0, 21]):
             with self.assertRaises(TimeoutError):
                 make_backup(self.database)
         self.assertTrue(original.exists())

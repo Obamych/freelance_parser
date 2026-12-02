@@ -4,7 +4,7 @@ from urllib.parse import urlsplit
 from dotenv import load_dotenv
 
 API_HOST = "127.0.0.1"
-load_dotenv(Path(__file__).with_name(".env"), encoding="utf-8-sig")
+load_dotenv(Path(__file__).resolve().parents[1] / ".env", encoding="utf-8-sig")
 
 def get_api_port():
     try:

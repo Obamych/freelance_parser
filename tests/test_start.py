@@ -11,14 +11,15 @@ class StartTests(unittest.TestCase):
     def setUp(self):
         self.directory = Path(self.enterContext(TemporaryDirectory()))
         self.project = self.directory / "Проект с пробелами"
-        self.project.mkdir()
-        shutil.copyfile(Path(__file__).with_name("Start.bat"), self.project / "Start.bat")
+        self.scripts = self.project / "scripts"
+        self.scripts.mkdir(parents=True)
+        shutil.copyfile(Path(__file__).resolve().parents[1] / "scripts" / "Start.bat", self.scripts / "Start.bat")
 
     def launch(self, code=0):
         environment = os.environ.copy()
         environment["COURSE_START_EXIT"] = str(code)
         return subprocess.run(
-            ["cmd.exe", "/d", "/c", "call", str(self.project / "Start.bat")],
+            ["cmd.exe", "/d", "/c", "call", str(self.scripts / "Start.bat")],
             cwd=self.directory, env=environment, input="\n", capture_output=True,
             text=True, encoding="utf-8", errors="replace", timeout=20,
             creationflags=subprocess.CREATE_NO_WINDOW,
@@ -31,7 +32,7 @@ class StartTests(unittest.TestCase):
 
     def test_start_uses_project_directory_and_preserves_failure_code(self):
         venv.EnvBuilder(with_pip=False).create(self.project / ".venv")
-        (self.project / "run.py").write_text(
+        (self.scripts / "run.py").write_text(
             "import os\nfrom pathlib import Path\nprint('PROJECT_DIR=' + str(Path.cwd()))\nraise SystemExit(int(os.environ['COURSE_START_EXIT']))\n",
             encoding="utf-8",
         )

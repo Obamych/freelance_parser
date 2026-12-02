@@ -5,7 +5,7 @@ from getpass import getpass
 from secrets import token_hex
 from time import monotonic, sleep
 import requests
-from config import get_api_url, get_bot_token, get_chat_id, get_mini_app_url
+from settings.config import get_api_url, get_bot_token, get_chat_id, get_mini_app_url
 
 MOSCOW = timezone(timedelta(hours=3))
 SOURCE_BUTTONS = {"Kwork": "kwork", "Freelance.ru": "freelance"}

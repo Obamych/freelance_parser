@@ -4,8 +4,8 @@ from typing import Literal
 import uvicorn
 from fastapi import FastAPI, HTTPException, Query
 from fastapi.responses import HTMLResponse
-from config import API_HOST, get_api_port, get_chat_id
-from storage import favorite_urls, get_notification_settings, read_orders, read_status, set_favorite, set_notification_filters, set_notifications_paused
+from database.storage import favorite_urls, get_notification_settings, read_orders, read_status, set_favorite, set_notification_filters, set_notifications_paused
+from settings.config import API_HOST, get_api_port, get_chat_id
 
 app = FastAPI()
 SOURCES = {
@@ -102,9 +102,9 @@ def check_notification_owner(chat_id):
     try:
         owner = get_chat_id()
     except ValueError:
-        raise HTTPException(status_code=503, detail="Не настроен чат для уведомлений") from None
+        raise HTTPException(status_code=503, detail="Укажи чат для уведомлений в .env") from None
     if chat_id != owner:
-        raise HTTPException(status_code=403, detail="Управление доступно в настроенном чате")
+        raise HTTPException(status_code=403, detail="Настройки можно менять только из чата, указанного в .env")
 
 @app.get("/notifications/{chat_id}")
 def notification_settings(chat_id: int):
@@ -159,7 +159,7 @@ def get_orders(
 @app.get("/favorites/{chat_id}")
 def list_favorites(chat_id: int):
     if chat_id <= 0:
-        raise HTTPException(status_code=400, detail="Некорректный номер чата")
+        raise HTTPException(status_code=400, detail="Неверный номер чата")
     try:
         return [{**source_name(order), "is_favorite": True} for order in read_orders(favorite_chat=chat_id)]
     except sqlite3.Error:
@@ -168,7 +168,7 @@ def list_favorites(chat_id: int):
 @app.post("/favorites/{chat_id}/{order_id}")
 def change_favorite(chat_id: int, order_id: int, favorite: bool = Query(...)):
     if chat_id <= 0 or order_id <= 0:
-        raise HTTPException(status_code=400, detail="Некорректный номер чата или заказа")
+        raise HTTPException(status_code=400, detail="Неверный номер чата или заказа")
     try:
         set_favorite(chat_id, order_id, favorite)
     except ValueError:

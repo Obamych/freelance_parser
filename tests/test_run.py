@@ -8,68 +8,70 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 import requests
-import run
-from storage import notifications_paused, save_orders, update_status
+from scripts import run
+from database.storage import notifications_paused, save_orders, update_status
 
 class RunTests(unittest.TestCase):
     def setUp(self):
         self.output = self.enterContext(redirect_stdout(StringIO()))
         self.original_project = run.PROJECT
         self.directory = Path(self.enterContext(TemporaryDirectory()))
-        self.enterContext(patch("run.PROJECT", self.directory))
-        self.enterContext(patch("run.get_bot_token", return_value="0:LOCAL_TEST"))
-        self.enterContext(patch("run.get_chat_id", return_value=42))
-        self.enterContext(patch("run.get_collect_interval", return_value=10))
+        self.enterContext(patch("scripts.run.PROJECT", self.directory))
+        self.enterContext(patch("scripts.run.get_bot_token", return_value="0:LOCAL_TEST"))
+        self.enterContext(patch("scripts.run.get_chat_id", return_value=42))
+        self.enterContext(patch("scripts.run.get_collect_interval", return_value=10))
         self.processes = []
         self.addCleanup(lambda: run.stop_processes(self.processes))
 
     def use_port(self, port):
-        self.enterContext(patch("run.get_api_port", return_value=port))
-        self.enterContext(patch("run.get_api_url", return_value=f"http://127.0.0.1:{port}"))
+        self.enterContext(patch("scripts.run.get_api_port", return_value=port))
+        self.enterContext(patch("scripts.run.get_api_url", return_value=f"http://127.0.0.1:{port}"))
 
     def test_occupied_port_does_not_start_or_stop_processes(self):
         with socket.socket() as listener:
             listener.bind(("127.0.0.1", 0))
             listener.listen()
             self.use_port(listener.getsockname()[1])
-            with patch("run.start_process") as start:
+            with patch("scripts.run.start_process") as start:
                 self.assertEqual(run.main(), 1)
             start.assert_not_called()
             self.assertGreater(listener.fileno(), -1)
             self.assertIn("занят", self.output.getvalue())
 
     def test_bad_settings_do_not_start_processes(self):
-        with patch("run.get_api_port", side_effect=ValueError("Неверный порт")):
-            with patch("run.start_process") as start:
+        with patch("scripts.run.get_api_port", side_effect=ValueError("Неверный порт")):
+            with patch("scripts.run.start_process") as start:
                 self.assertEqual(run.main(), 1)
             start.assert_not_called()
 
     def test_remote_api_is_rejected_for_combined_start(self):
         self.use_port(8000)
-        with patch("run.get_api_url", return_value="https://example.invalid"):
-            with patch("run.start_process") as start:
+        with patch("scripts.run.get_api_url", return_value="https://example.invalid"):
+            with patch("scripts.run.start_process") as start:
                 self.assertEqual(run.main(), 1)
             start.assert_not_called()
         self.assertIn("API_URL", self.output.getvalue())
 
     def make_project(self):
         directory = self.directory
-        for filename in ("api.py", "config.py", "storage.py"):
-            shutil.copyfile(self.original_project / filename, directory / filename)
-        for filename in ("bot.py", "worker.py"):
-            (directory / filename).write_text("from time import sleep\nsleep(120)\n", encoding="utf-8")
+        for folder in ("web", "settings", "database"):
+            shutil.copytree(self.original_project / folder, directory / folder, ignore=shutil.ignore_patterns("__pycache__"))
+        for filename in ("telegram_bot/bot.py", "collector/worker.py"):
+            path = directory / filename
+            path.parent.mkdir()
+            path.write_text("from time import sleep\nsleep(120)\n", encoding="utf-8")
         with socket.socket() as connection:
             connection.bind(("127.0.0.1", 0))
             port = connection.getsockname()[1]
         self.use_port(port)
         self.enterContext(patch.dict(os.environ, {"API_PORT": str(port), "TELEGRAM_CHAT_ID": "42"}))
-        self.enterContext(patch("run.PROJECT", directory))
+        self.enterContext(patch("scripts.run.PROJECT", directory))
         original = run.start_process
-        def start(filename):
-            process = original(filename)
-            self.processes.append((filename, process))
+        def start(module):
+            process = original(module)
+            self.processes.append((module, process))
             return process
-        self.enterContext(patch("run.start_process", side_effect=start))
+        self.enterContext(patch("scripts.run.start_process", side_effect=start))
         return directory
 
     def test_real_api_starts_before_clients_and_interrupt_stops_all(self):
@@ -136,7 +138,7 @@ class RunTests(unittest.TestCase):
             self.assertEqual(missing_order.status_code, 404)
             self.assertEqual(removed, [])
             raise KeyboardInterrupt
-        with patch("run.watch_processes", side_effect=interrupt):
+        with patch("scripts.run.watch_processes", side_effect=interrupt):
             self.assertEqual(run.main(), 0)
         self.assertEqual(len(self.processes), 3)
         self.assertTrue(all(process.poll() is not None for name, process in self.processes))
@@ -145,14 +147,14 @@ class RunTests(unittest.TestCase):
 
     def test_failed_api_does_not_start_clients(self):
         directory = self.make_project()
-        (directory / "api.py").write_text("raise SystemExit(7)\n", encoding="utf-8")
+        (directory / "web" / "api.py").write_text("raise SystemExit(7)\n", encoding="utf-8")
         self.assertEqual(run.main(), 1)
         self.assertEqual(len(self.processes), 1)
         self.assertEqual(self.processes[0][1].returncode, 7)
 
     def test_client_exit_stops_api_and_other_client(self):
         directory = self.make_project()
-        (directory / "bot.py").write_text("raise SystemExit(9)\n", encoding="utf-8")
+        (directory / "telegram_bot" / "bot.py").write_text("raise SystemExit(9)\n", encoding="utf-8")
         self.assertEqual(run.main(), 1)
         self.assertEqual(len(self.processes), 3)
         self.assertTrue(all(process.poll() is not None for name, process in self.processes))
@@ -160,8 +162,8 @@ class RunTests(unittest.TestCase):
 
     def test_failed_backup_does_not_start_processes(self):
         self.make_project()
-        with patch("run.make_backup", side_effect=OSError("Нет места для копии")):
-            with patch("run.start_process") as start:
+        with patch("scripts.run.make_backup", side_effect=OSError("Нет места для копии")):
+            with patch("scripts.run.start_process") as start:
                 self.assertEqual(run.main(), 1)
             start.assert_not_called()
         self.assertIn("Нет места для копии", (self.directory / "logs" / "run.log").read_text(encoding="utf-8"))

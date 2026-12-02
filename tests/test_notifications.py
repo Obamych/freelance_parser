@@ -5,8 +5,8 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import Mock, patch
 import requests
-import worker
-from storage import notification_urls, notifications_paused, read_orders, read_status, save_orders, set_notifications_paused
+from collector import worker
+from database.storage import notification_urls, notifications_paused, read_orders, read_status, save_orders, set_notifications_paused
 
 class NotificationTests(unittest.TestCase):
     def setUp(self):
@@ -14,10 +14,10 @@ class NotificationTests(unittest.TestCase):
         self.database = Path(directory) / "orders.sqlite3"
         self.chat_id = 42
         self.enterContext(redirect_stdout(StringIO()))
-        self.collect = self.enterContext(patch("worker.collect_orders", return_value=True))
-        self.send = self.enterContext(patch("worker.telegram", return_value={"message_id": 1}))
-        self.enterContext(patch("worker.sleep"))
-        self.enterContext(patch("worker.requests.get", side_effect=self.api_response))
+        self.collect = self.enterContext(patch("collector.worker.collect_orders", return_value=True))
+        self.send = self.enterContext(patch("collector.worker.telegram", return_value={"message_id": 1}))
+        self.enterContext(patch("collector.worker.sleep"))
+        self.enterContext(patch("collector.worker.requests.get", side_effect=self.api_response))
 
     def api_response(self, url, timeout, params=None):
         return Mock(json=lambda: read_orders(self.database))
