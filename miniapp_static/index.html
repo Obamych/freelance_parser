@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="ru">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Заказы с бирж</title>
+    <link rel="stylesheet" href="app.css">
+    <script src="https://telegram.org/js/telegram-web-app.js?65" defer></script>
+    <script src="app.js" defer></script>
+</head>
+<body>
+    <main>
+        <h1>Заказы с бирж</h1>
+        <section id="controls" hidden aria-label="Поиск и фильтры">
+            <nav aria-label="Списки заказов">
+                <button id="feed" type="button" aria-pressed="true">Лента</button>
+                <button id="saved" type="button" aria-pressed="false">Избранное</button>
+            </nav>
+            <form id="search">
+                <input id="query" type="search" maxlength="100" placeholder="Поиск по названию" aria-label="Поиск по названию">
+                <button type="submit">Найти</button>
+                <select id="source" aria-label="Биржа">
+                    <option value="">Все биржи</option>
+                    <option value="kwork">Kwork</option>
+                    <option value="freelance">Freelance.ru</option>
+                </select>
+            </form>
+        </section>
+        <p id="notice" role="status">Открой ленту из чата с ботом.</p>
+        <button id="retry" type="button" hidden>Повторить</button>
+        <section id="orders" aria-label="Заказы"></section>
+        <button id="more" type="button" hidden>Показать ещё</button>
+    </main>
+</body>
+</html>

@@ -5,7 +5,7 @@ from getpass import getpass
 from secrets import token_hex
 from time import monotonic, sleep
 import requests
-from config import get_api_url, get_bot_token, get_chat_id
+from config import get_api_url, get_bot_token, get_chat_id, get_mini_app_url
 
 MOSCOW = timezone(timedelta(hours=3))
 SOURCE_BUTTONS = {"Kwork": "kwork", "Freelance.ru": "freelance"}
@@ -29,8 +29,8 @@ SETTINGS_MENU = {
     ],
     "resize_keyboard": True,
 }
-SEARCH_HELP = "Добавь слово после команды. Например: /search Blender"
-KEYWORDS_HELP = "Напиши /keywords Blender, Python. Совпадение хотя бы одного слова или фразы ищется в названии, регистр не важен. До 10 фраз, не больше 300 символов. Для очистки нажми «Сбросить слова» или отправь /keywords_clear."
+SEARCH_HELP = "Напиши слово после команды. Например, /search Blender."
+KEYWORDS_HELP = "Напиши /keywords Blender, Python. Бот ищет любое из этих слов в названии заказа. Большие и маленькие буквы считаются одинаковыми. Можно ввести до 10 слов или фраз, всего до 300 символов. Чтобы убрать фильтр, нажми Сбросить слова или отправь /keywords_clear."
 PAGES = {}
 
 def format_found_at(value):
@@ -64,7 +64,7 @@ def order_card(order):
     title = order["title"][:200]
     url = order["url"]
     if not isinstance(url, str) or not url.startswith(("https://", "http://")):
-        raise ValueError("Некорректная ссылка на заказ")
+        raise ValueError("Неверная ссылка на заказ")
     source = order.get("source") or "Неизвестен"
     budget = order.get("budget") or "не указан"
     found_at = format_found_at(order.get("found_at"))
@@ -72,18 +72,18 @@ def order_card(order):
     published = format_publication(order.get("published_at"))
     states = {"open": "открыт", "inactive": "неактивен", "unknown": "неизвестно"}
     state = states.get(order.get("status"), "неизвестно")
-    text = f"{title}\n\nИсточник: {source}\nБюджет: {budget}\nОпубликовано: {published}\nОбнаружено: {found_at}\nПоследний сбор: {last_seen}\nСостояние при последнем сборе: {state}"
+    text = f"{title}\n\nИсточник: {source}\nБюджет: {budget}\nОпубликовано: {published}\nОбнаружено: {found_at}\nПоследний сбор: {last_seen}\nСтатус при последнем сборе: {state}"
     description = order.get("description")
     if description:
-        text += "\n\nОписание из выдачи:\n" + description[:700] + ("…" if len(description) > 700 else "")
+        text += "\n\nОписание:\n" + description[:700] + ("..." if len(description) > 700 else "")
     else:
-        text += "\n\nОписание в выдаче не предоставлено."
+        text += "\n\nНа бирже нет описания в списке заказов."
     if order.get("is_current") is False:
-        text += "\n\nЗаказ отсутствует в последней выдаче. Закрытие не подтверждено."
+        text += "\n\nЗаказ пропал из списка биржи. Неизвестно, закрылся ли он."
     try:
         checked_at = datetime.fromisoformat(order.get("last_seen"))
         if checked_at.tzinfo and datetime.now(timezone.utc) - checked_at > timedelta(days=1):
-            text += "\nСвежей проверки нет больше суток. Состояние могло измениться."
+            text += "\nЗаказ проверяли больше суток назад. Статус мог измениться."
     except (TypeError, ValueError):
         pass
     markup = {"inline_keyboard": [[{"text": "Открыть заказ", "url": url}]]}
@@ -121,7 +121,7 @@ def page_messages(page, end=None):
         keyboard.append([{"text": "Ещё", "callback_data": f"more:{page['id']}:{end}"}])
         last["reply_markup"] = {"inline_keyboard": keyboard}
     else:
-        last["text"] += " Заказы в этом списке закончились."
+        last["text"] += " Больше заказов нет."
     return messages
 
 def order_messages(query="", source="", chat_id=None):
@@ -141,7 +141,7 @@ def order_messages(query="", source="", chat_id=None):
             raise ValueError("Ожидался список заказов")
         if not orders:
             if source == "favorites":
-                return [{"text": "В избранном пока нет заказов. Нажми «В избранное» под нужной карточкой."}]
+                return [{"text": "В избранном пока пусто. Чтобы сохранить заказ, нажми В избранное под его карточкой."}]
             if query:
                 return [{"text": "По этому запросу заказы не найдены."}]
             if source:
@@ -157,7 +157,7 @@ def order_messages(query="", source="", chat_id=None):
         PAGES[chat_id] = page
         return page_messages(page)
     except (requests.RequestException, ValueError, KeyError, TypeError):
-        return [{"text": "Не удалось получить заказы. Проверь, что api.py запущен."}]
+        return [{"text": "Не удалось загрузить заказы. Проверь, работает ли парсер."}]
 
 def status_message():
     try:
@@ -175,10 +175,10 @@ def status_message():
             lines.append("Биржи для уведомлений: " + SOURCE_NAMES[notifications["source"]])
             lines.append("Ключевые слова: " + (notifications.get("keywords") or "любые"))
         if not collection and not worker:
-            lines.append("Данных о сборе пока нет. Они появятся после запуска автосбора.")
+            lines.append("Данных о сборе пока нет. Дождись первого сбора.")
             return {"text": "\n".join(lines)}
         if collection:
-            lines.append("Последний итог: " + format_found_at(collection.get("updated_at")))
+            lines.append("Последняя проверка бирж: " + format_found_at(collection.get("updated_at")))
             for name, source in collection.get("sources", {}).items():
                 if source.get("error"):
                     lines.append(f"\n{name}: {source['error']}")
@@ -187,15 +187,15 @@ def status_message():
                 lines.append("Последний успешный сбор: " + format_found_at(source.get("last_success")))
             added = collection.get("added")
             if added is not None:
-                lines.append(f"\nДобавлено новых в базу за сбор: {added}")
+                lines.append(f"\nНовых заказов за этот сбор: {added}")
         if worker:
             phases = {
                 "collecting": "идёт сбор", "sending": "отправка уведомлений",
                 "finished": "цикл завершён", "waiting": "ожидание следующего сбора",
                 "error": "ошибка", "stopped": "остановлен",
-                "paused": "рассылка приостановлена",
+                "paused": "уведомления на паузе",
             }
-            lines.append("\nПоследняя запись автосбора: " + phases.get(worker.get("phase"), "неизвестно"))
+            lines.append("\nАвтосбор по последней записи: " + phases.get(worker.get("phase"), "неизвестно"))
             lines.append("Обновлено: " + format_found_at(worker.get("updated_at")))
             lines.append(f"Отправлено уведомлений за этот цикл: {worker.get('sent', 0)}")
             if worker.get("error"):
@@ -203,15 +203,15 @@ def status_message():
             if worker.get("next_run"):
                 lines.append("Следующий сбор по плану: " + format_found_at(worker["next_run"]))
                 if datetime.fromisoformat(worker["next_run"]) < datetime.now(timezone.utc):
-                    lines.append("Время следующего сбора уже прошло. Проверь окно run.py.")
+                    lines.append("Сбор уже должен был начаться. Проверь окно парсера.")
         return {"text": "\n".join(lines)}
     except (requests.RequestException, ValueError, KeyError, TypeError, AttributeError):
-        return {"text": "Не удалось получить состояние сбора. Проверь, что api.py запущен."}
+        return {"text": "Не удалось загрузить статус сбора. Проверь, работает ли парсер."}
 
 def notification_reply(chat_id, paused):
     try:
         if chat_id != get_chat_id():
-            return {"text": "Управлять уведомлениями можно только из чата, указанного в TELEGRAM_CHAT_ID."}
+            return {"text": "Настройки уведомлений можно менять только из чата, указанного в .env."}
         response = requests.post(
             get_api_url() + f"/notifications/{chat_id}", params={"paused": paused}, timeout=5,
         )
@@ -221,15 +221,15 @@ def notification_reply(chat_id, paused):
     except (requests.RequestException, ValueError, AttributeError):
         return {"text": "Не удалось изменить уведомления. Проверь API и TELEGRAM_CHAT_ID в .env."}
     if paused:
-        text = "Уведомления на паузе. Сбор заказов продолжается. Для включения нажми «Возобновить»."
+        text = "Уведомления на паузе. Бот продолжит собирать заказы. Чтобы снова получать их, нажми Возобновить."
     else:
-        text = "Уведомления включены. В следующем цикле пришлю неприсланные заказы из свежей выдачи."
+        text = "Уведомления включены. После следующего сбора бот пришлёт подходящие заказы, которые ещё не отправлял."
     return {"text": text, "reply_markup": MENU}
 
 def settings_reply(chat_id, **changes):
     try:
         if chat_id != get_chat_id():
-            return {"text": "Настройки доступны в чате, указанном в TELEGRAM_CHAT_ID."}
+            return {"text": "Настройки доступны только в чате, указанном в .env."}
         if changes:
             response = requests.post(get_api_url() + f"/notification-filters/{chat_id}", params=changes, timeout=5)
         else:
@@ -245,17 +245,31 @@ def settings_reply(chat_id, **changes):
             f"Настройки уведомлений\nУведомления: {state}\n"
             f"Биржи: {SOURCE_NAMES[settings['source']]}\n"
             f"Ключевые слова: {settings['keywords'] or 'любые'}\n\n"
-            "Выбери биржу кнопкой или нажми «Ключевые слова». "
-            "Фильтры применяются к автоматическим уведомлениям. "
-            "При включённых уведомлениях подходящие неприсланные заказы будут отправлены в цикле сбора."
+            "Эти настройки влияют на уведомления. "
+            "Выбери биржу или нажми Ключевые слова."
         )
         return {"text": text, "reply_markup": SETTINGS_MENU}
     except (requests.RequestException, ValueError, KeyError, TypeError, AttributeError):
-        return {"text": "Не удалось получить или сохранить настройки. Проверь API и TELEGRAM_CHAT_ID в .env."}
+        return {"text": "Не удалось открыть или сохранить настройки. Проверь, работает ли парсер."}
+
+def mini_app_reply():
+    url = get_mini_app_url()
+    if not url:
+        return None
+    return {
+        "text": "Открой ленту заказов.",
+        "reply_markup": {"inline_keyboard": [[{"text": "Лента", "web_app": {"url": url}}]]},
+    }
 
 def reply_messages(text, chat_id=None):
     if text == "/start":
-        return [{"text": "Выбери действие в меню.", "reply_markup": MENU}]
+        replies = [{"text": "Выбери, что открыть.", "reply_markup": MENU}]
+        app_reply = mini_app_reply()
+        if app_reply:
+            replies.append(app_reply)
+        return replies
+    if text == "/app":
+        return [mini_app_reply() or {"text": "Лента в Telegram пока не подключена."}]
     request = order_request(text)
     if request is not None:
         return order_messages(*request, chat_id=chat_id)
@@ -283,7 +297,7 @@ def reply_messages(text, chat_id=None):
         if not keywords:
             return [{"text": KEYWORDS_HELP}]
         if len(keywords) > 300:
-            return [{"text": "Для ключевых слов доступно не больше 300 символов."}]
+            return [{"text": "Список слов должен быть не длиннее 300 символов."}]
         return [settings_reply(chat_id, keywords=keywords)]
     if text == "Назад":
         return [{"text": "Главное меню.", "reply_markup": MENU}]
@@ -334,17 +348,17 @@ def show_more(token, query):
     if not query_id:
         return
     if chat.get("type") != "private" or query.get("from", {}).get("id") != chat.get("id"):
-        answer_button(token, query_id, "Эта кнопка доступна в личном чате со своим списком.")
+        answer_button(token, query_id, "Эта кнопка работает только в личном чате с ботом.")
         return
     match = re.fullmatch(r"more:([0-9a-f]{8}):([0-9]{1,8})", str(query.get("data", "")))
     page = PAGES.get(chat["id"])
     if not match or not page or match[1] != page["id"] or page["expires"] < monotonic():
-        answer_button(token, query_id, "Этот список устарел. Нажми «Последние» или повтори поиск.")
+        answer_button(token, query_id, "Список устарел. Нажми Последние или повтори поиск.")
         return
     start = int(match[2])
     end = min(start + 5, len(page["cards"]))
     if start == 0 or start % 5 or start > page["index"]:
-        answer_button(token, query_id, "Открой следующую страницу кнопкой под последними результатами.")
+        answer_button(token, query_id, "Нажми Ещё под последней карточкой.")
         return
     if page["index"] >= end:
         answer_button(token, query_id, "Эта страница уже показана.")
@@ -360,7 +374,7 @@ def show_more(token, query):
             "reply_markup": {"inline_keyboard": [row for row in keyboard if row]},
         })
     except (requests.RequestException, ValueError, KeyError, TypeError):
-        print("Не удалось убрать использованную кнопку «Ещё».")
+        print("Не удалось убрать кнопку Ещё.")
 
 def favorite_button(token, query):
     message = query.get("message") or {}
@@ -383,9 +397,9 @@ def favorite_button(token, query):
         if response.json().get("favorite") is not favorite:
             raise ValueError("API не подтвердил избранное")
     except (requests.RequestException, ValueError, AttributeError):
-        answer_button(token, query_id, "Не удалось изменить избранное. Проверь API и повтори нажатие.")
+        answer_button(token, query_id, "Не удалось изменить избранное. Попробуй нажать ещё раз.")
         return
-    answer_button(token, query_id, "Сохранено в избранное." if favorite else "Удалено из избранного.")
+    answer_button(token, query_id, "Заказ в избранном." if favorite else "Заказ убран из избранного.")
     page = PAGES.get(chat["id"])
     if page:
         for card in page["cards"]:
@@ -413,7 +427,7 @@ def run_bot(token):
                 print("Telegram не принял токен бота.")
                 return
             if code == 409:
-                print("Telegram отклонил получение сообщений. Проверь, не запущен ли бот в другом окне.")
+                print("Проверь, не запущен ли бот в другом окне или на другом компьютере.")
                 return
             print(f"Telegram вернул ошибку HTTP {code}. Повтор через 5 секунд.")
             sleep(5)

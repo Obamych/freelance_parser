@@ -2,3 +2,5 @@
 .env
 __pycache__/
 orders.sqlite3*
+backups/
+logs/

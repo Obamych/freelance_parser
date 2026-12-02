@@ -1,16 +1,21 @@
 import os
 import re
 import socket
+import sqlite3
 import subprocess
 import sys
+import traceback
 from pathlib import Path
+from threading import Thread
 from time import monotonic, sleep
 from urllib.parse import urlsplit
 import requests
+from backup import make_backup
 from config import (
     API_HOST, get_api_port, get_api_url, get_bot_token,
     get_chat_id, get_collect_interval,
 )
+from run_logs import close_logger, copy_output, hide_secrets, make_logger
 
 PROJECT = Path(__file__).resolve().parent
 
@@ -20,7 +25,7 @@ def check_settings():
     if (address.scheme != "http" or address.hostname not in (API_HOST, "localhost")
             or (address.port or 80) != port or address.path
             or address.username is not None or address.password is not None):
-        raise ValueError("Для общего запуска убери API_URL из .env. Адрес берётся из API_PORT.")
+        raise ValueError("Убери API_URL из .env перед запуском run.py. Для местного адреса используется API_PORT.")
     if not re.fullmatch(r"[0-9]+:[A-Za-z0-9_-]+", get_bot_token()):
         raise ValueError("Укажи BOT_TOKEN в .env.")
     get_chat_id()
@@ -38,10 +43,26 @@ def check_settings():
 def start_process(filename):
     environment = os.environ.copy()
     environment["PYTHONUNBUFFERED"] = "1"
-    return subprocess.Popen(
-        [sys.executable, "-X", "utf8", str(PROJECT / filename)],
-        cwd=PROJECT, env=environment,
-    )
+    logger = make_logger(PROJECT / "logs", Path(filename).stem)
+    try:
+        process = subprocess.Popen(
+            [sys.executable, "-X", "utf8", str(PROJECT / filename)],
+            cwd=PROJECT, env=environment, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+            text=True, encoding="utf-8", errors="replace",
+        )
+    except BaseException:
+        close_logger(logger)
+        raise
+    process.output_thread = Thread(target=copy_output, args=(process, logger, Path(filename).stem, get_bot_token()), daemon=True)
+    try:
+        process.output_thread.start()
+    except BaseException:
+        process.terminate()
+        process.wait()
+        process.stdout.close()
+        close_logger(logger)
+        raise
+    return process
 
 def wait_for_api(process, address):
     deadline = monotonic() + 30
@@ -49,7 +70,7 @@ def wait_for_api(process, address):
         session.trust_env = False
         while monotonic() < deadline:
             if process.poll() is not None:
-                raise RuntimeError("API завершился при запуске. Причина указана выше.")
+                raise RuntimeError("API не запустился. Посмотри ошибку выше.")
             try:
                 response = session.get(address + "/orders", params={"limit": 1}, timeout=1)
                 if response.status_code == 200 and isinstance(response.json(), list):
@@ -60,7 +81,6 @@ def wait_for_api(process, address):
     raise RuntimeError("API не ответил за 30 секунд. Проверь сообщения выше и доступ к базе.")
 
 def watch_processes(processes):
-    print("Процессы запущены. Открой бота в Telegram. Остановка всех трёх: Ctrl+C.", flush=True)
     while True:
         for name, process in processes:
             code = process.poll()
@@ -81,28 +101,50 @@ def stop_processes(processes):
         except subprocess.TimeoutExpired:
             process.kill()
             process.wait()
+        reader = getattr(process, "output_thread", None)
+        if reader is not None:
+            reader.join(timeout=5)
+
+def report(text, logger=None):
+    text = hide_secrets(text, get_bot_token())
+    if logger is not None:
+        logger.info(text)
+    print(text, flush=True)
 
 def main():
     processes = []
+    logger = None
     try:
+        logger = make_logger(PROJECT / "logs", "run")
         address = check_settings()
-        print("Запускаю API...", flush=True)
+        report("Сохраняю копию базы...", logger)
+        backup = make_backup(PROJECT / "orders.sqlite3")
+        report("Резервная копия: " + str(backup) if backup else "Базы пока нет. Она создастся при первом сборе.", logger)
+        report("Запускаю API...", logger)
         api = start_process("api.py")
         processes.append(("API", api))
         wait_for_api(api, address)
-        print(f"API готов. Список заказов: {address}/", flush=True)
+        report(f"API готов. Список заказов: {address}/", logger)
         processes.append(("Бот", start_process("bot.py")))
         processes.append(("Автосбор", start_process("worker.py")))
+        report("Парсер запущен. Открой бота в Telegram. Чтобы остановить программу, нажми Ctrl+C.", logger)
         watch_processes(processes)
     except KeyboardInterrupt:
-        print(flush=True)
-    except (ValueError, RuntimeError, OSError) as error:
-        print(error, flush=True)
+        report("\nОстанавливаю проект...", logger)
+    except (ValueError, RuntimeError, OSError, sqlite3.Error) as error:
+        report(str(error), logger)
+        return 1
+    except Exception:
+        if logger is not None:
+            logger.error(hide_secrets(traceback.format_exc(), get_bot_token()))
+        report("Неожиданная ошибка запуска. Подробности в logs/run.log.", logger)
         return 1
     finally:
         stop_processes(processes)
         if processes:
-            print("Стоп", flush=True)
+            report("Парсер остановлен.", logger)
+        if logger is not None:
+            close_logger(logger)
     return 0
 if __name__ == "__main__":
     sys.exit(main())

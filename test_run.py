@@ -14,6 +14,9 @@ from storage import notifications_paused, save_orders, update_status
 class RunTests(unittest.TestCase):
     def setUp(self):
         self.output = self.enterContext(redirect_stdout(StringIO()))
+        self.original_project = run.PROJECT
+        self.directory = Path(self.enterContext(TemporaryDirectory()))
+        self.enterContext(patch("run.PROJECT", self.directory))
         self.enterContext(patch("run.get_bot_token", return_value="0:LOCAL_TEST"))
         self.enterContext(patch("run.get_chat_id", return_value=42))
         self.enterContext(patch("run.get_collect_interval", return_value=10))
@@ -50,9 +53,9 @@ class RunTests(unittest.TestCase):
         self.assertIn("API_URL", self.output.getvalue())
 
     def make_project(self):
-        directory = Path(self.enterContext(TemporaryDirectory()))
+        directory = self.directory
         for filename in ("api.py", "config.py", "storage.py"):
-            shutil.copyfile(run.PROJECT / filename, directory / filename)
+            shutil.copyfile(self.original_project / filename, directory / filename)
         for filename in ("bot.py", "worker.py"):
             (directory / filename).write_text("from time import sleep\nsleep(120)\n", encoding="utf-8")
         with socket.socket() as connection:
@@ -137,6 +140,8 @@ class RunTests(unittest.TestCase):
             self.assertEqual(run.main(), 0)
         self.assertEqual(len(self.processes), 3)
         self.assertTrue(all(process.poll() is not None for name, process in self.processes))
+        self.assertEqual(len(list((directory / "backups").glob("orders-*.sqlite3"))), 1)
+        self.assertTrue((directory / "logs" / "api.log").exists())
 
     def test_failed_api_does_not_start_clients(self):
         directory = self.make_project()
@@ -152,5 +157,13 @@ class RunTests(unittest.TestCase):
         self.assertEqual(len(self.processes), 3)
         self.assertTrue(all(process.poll() is not None for name, process in self.processes))
         self.assertIn("Бот завершился (код 9)", self.output.getvalue())
+
+    def test_failed_backup_does_not_start_processes(self):
+        self.make_project()
+        with patch("run.make_backup", side_effect=OSError("Нет места для копии")):
+            with patch("run.start_process") as start:
+                self.assertEqual(run.main(), 1)
+            start.assert_not_called()
+        self.assertIn("Нет места для копии", (self.directory / "logs" / "run.log").read_text(encoding="utf-8"))
 if __name__ == "__main__":
     unittest.main()
