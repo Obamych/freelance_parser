@@ -7,11 +7,11 @@ import requests
 from collector.parser import main as collect_orders
 from database.storage import DATABASE, get_notification_settings, mark_notified, notification_urls, notifications_paused, prepare_notifications, update_status
 from settings.config import get_api_url, get_bot_token, get_chat_id, get_collect_interval
+from settings.sources import SOURCES
 from telegram_bot.bot import format_found_at, order_card, telegram
 
 def matches_notifications(order, settings):
-    prefixes = {"kwork": "https://kwork.ru/", "freelance": "https://freelance.ru/"}
-    if settings["source"] != "all" and not order["url"].startswith(prefixes[settings["source"]]):
+    if settings["source"] != "all" and not order["url"].startswith(SOURCES[settings["source"]][0]):
         return False
     words = [word.strip().casefold() for word in settings["keywords"].split(",") if word.strip()]
     return not words or any(word in order["title"].casefold() for word in words)

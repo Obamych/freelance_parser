@@ -17,22 +17,44 @@
             <button id="refresh" type="button">Обновить</button>
         </nav>
         <section id="controls" hidden aria-label="Поиск и фильтры">
-            <form id="search">
-                <input id="query" type="search" maxlength="100" placeholder="Поиск по названию" aria-label="Поиск по названию">
-                <button type="submit">Найти</button>
-            </form>
-            <div id="sources" role="group" aria-label="Биржа">
-                <button type="button" data-source="" aria-pressed="true">Все биржи</button>
-                <button type="button" data-source="kwork" aria-pressed="false">Kwork</button>
-                <button type="button" data-source="freelance" aria-pressed="false">Freelance.ru</button>
+            <div class="toolbar">
+                <form id="search">
+                    <input id="query" type="search" maxlength="100" placeholder="Поиск заказов" aria-label="Поиск по названию и описанию">
+                    <button type="submit">Найти</button>
+                </form>
+                <button id="filters-toggle" type="button" aria-expanded="false" aria-controls="filter-panel">Фильтры</button>
             </div>
-            <div class="list-options">
-                <select id="sort" aria-label="Порядок заказов">
-                    <option value="recent">Сначала новые</option>
-                    <option value="expensive">Сначала дороже</option>
-                    <option value="cheap">Сначала дешевле</option>
-                </select>
-                <label class="price-filter"><input id="priced" type="checkbox"> С ценой за заказ</label>
+            <ul id="active-filters" aria-label="Активные условия" hidden></ul>
+            <p id="filter-save-error" role="status" hidden>Не удалось сохранить фильтры. <button id="retry-filters" type="button">Повторить</button></p>
+            <div id="filter-panel" hidden>
+                <div id="sources" role="group" aria-label="Биржи">
+                    <button id="all-sources" type="button" aria-pressed="true">Все биржи</button>
+                    <label class="source-choice"><input type="checkbox" value="kwork"> Kwork</label>
+                    <label class="source-choice"><input type="checkbox" value="freelance"> Freelance.ru</label>
+                    <label class="source-choice"><input type="checkbox" value="flru"> FL.ru</label>
+                </div>
+                <div class="list-options">
+                    <label class="filter-field">Сортировка
+                        <select id="sort">
+                            <option value="recent">Сначала новые</option>
+                            <option value="expensive">Сначала дороже</option>
+                            <option value="cheap">Сначала дешевле</option>
+                        </select>
+                    </label>
+                    <label class="filter-field">Оплата
+                        <select id="payment">
+                            <option value="">Любая оплата</option>
+                            <option value="order">За заказ</option>
+                            <option value="hour">За час</option>
+                        </select>
+                    </label>
+                    <label class="filter-field">Бюджет от, ₽
+                        <input id="minimum" type="number" min="0" step="0.01" inputmode="decimal" placeholder="0">
+                    </label>
+                    <label id="new-filter" class="price-filter"><input id="new-only" type="checkbox"> Новые с прошлого захода</label>
+                    <label id="response-filter" class="price-filter" hidden><input id="awaiting-response" type="checkbox"> Ждут отклика</label>
+                </div>
+                <button id="hidden-orders" type="button" aria-pressed="false">Показать скрытые</button>
             </div>
         </section>
         <div class="results">
@@ -43,6 +65,11 @@
         <button id="retry" type="button" hidden>Повторить</button>
         <section id="orders" tabindex="-1" aria-label="Заказы"></section>
         <nav id="pagination" hidden aria-label="Страницы заказов"></nav>
+        <div id="hide-notice" hidden>
+            <span role="status">Заказ скрыт</span>
+            <button id="undo-hide" type="button">Вернуть</button>
+            <button id="dismiss-hide" type="button" aria-label="Закрыть сообщение">×</button>
+        </div>
     </main>
 </body>
 </html>

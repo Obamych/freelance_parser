@@ -6,15 +6,17 @@ from secrets import token_hex
 from time import monotonic, sleep
 import requests
 from settings.config import get_api_url, get_bot_token, get_chat_id, get_mini_app_url
+from settings.sources import SOURCES
 
 MOSCOW = timezone(timedelta(hours=3))
-SOURCE_BUTTONS = {"Kwork": "kwork", "Freelance.ru": "freelance"}
-NOTIFICATION_SOURCES = {"Только Kwork": "kwork", "Только Freelance.ru": "freelance", "Обе биржи": "all"}
-SOURCE_NAMES = {"all": "обе биржи", "kwork": "Kwork", "freelance": "Freelance.ru"}
+SOURCE_BUTTONS = {label: key for key, (_, label) in SOURCES.items()}
+NOTIFICATION_SOURCES = {f"Только {label}": key for label, key in SOURCE_BUTTONS.items()}
+NOTIFICATION_SOURCES.update({"Все биржи": "all", "Обе биржи": "all"})
+SOURCE_NAMES = {"all": "все биржи", **{key: label for label, key in SOURCE_BUTTONS.items()}}
 MENU = {
     "keyboard": [
         [{"text": "Последние"}, {"text": "Поиск"}],
-        [{"text": "Kwork"}, {"text": "Freelance.ru"}],
+        [{"text": label} for label in SOURCE_BUTTONS],
         [{"text": "Статус"}, {"text": "Настройки"}],
         [{"text": "Избранное"}],
         [{"text": "Пауза"}, {"text": "Возобновить"}],
@@ -24,7 +26,8 @@ MENU = {
 SETTINGS_MENU = {
     "keyboard": [
         [{"text": "Только Kwork"}, {"text": "Только Freelance.ru"}],
-        [{"text": "Обе биржи"}, {"text": "Ключевые слова"}],
+        [{"text": "Только FL.ru"}, {"text": "Все биржи"}],
+        [{"text": "Ключевые слова"}],
         [{"text": "Сбросить слова"}, {"text": "Назад"}],
     ],
     "resize_keyboard": True,
@@ -48,8 +51,8 @@ def format_publication(value):
     except (TypeError, ValueError):
         return "не указано"
     if date.tzinfo is None:
-        return date.strftime("%d.%m.%Y %H:%M") + " (время площадки)"
-    return format_found_at(value)
+        date = date.replace(tzinfo=MOSCOW)
+    return date.astimezone(MOSCOW).strftime("%d.%m.%Y %H:%M МСК")
 
 def favorite_keyboard(markup, order_id, favorite):
     rows = markup.get("inline_keyboard", [])
@@ -72,7 +75,7 @@ def order_card(order):
     published = format_publication(order.get("published_at"))
     states = {"open": "открыт", "inactive": "неактивен", "unknown": "неизвестно"}
     state = states.get(order.get("status"), "неизвестно")
-    text = f"{title}\n\nИсточник: {source}\nБюджет: {budget}\nОпубликовано: {published}\nОбнаружено: {found_at}\nПоследний сбор: {last_seen}\nСтатус при последнем сборе: {state}"
+    text = f"{title}\n\nИсточник: {source}\nБюджет: {budget}\nОпубликовано: {published}\nОбнаружено: {found_at}\nБот видел заказ: {last_seen}\nСтатус при последнем сборе: {state}"
     description = order.get("description")
     if description:
         text += "\n\nОписание:\n" + description[:700] + ("..." if len(description) > 700 else "")
@@ -286,7 +289,7 @@ def reply_messages(text, chat_id=None):
     if text.startswith("/sources "):
         source = text[9:].strip().casefold()
         if source not in SOURCE_NAMES:
-            return [{"text": "Выбери биржу в настройках или напиши /sources all, /sources kwork, /sources freelance."}]
+            return [{"text": "Выбери биржу в настройках или напиши /sources all, /sources kwork, /sources freelance, /sources flru."}]
         return [settings_reply(chat_id, source=source)]
     if text in ("/keywords", "Ключевые слова"):
         return [{"text": KEYWORDS_HELP}]

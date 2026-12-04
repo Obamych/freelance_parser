@@ -39,8 +39,28 @@ class OrderDetailsTests(unittest.TestCase):
         order = parser.parse_freelance(html)[0]
         self.assertEqual(order[3:], ("Сделать новую обложку...", "2026-11-27T12:54:00", "unknown"))
         card = bot.order_card({"title": order[0], "url": order[1], "published_at": order[4]})
-        self.assertIn("27.11.2026 12:54 (время площадки)", card["text"])
+        self.assertIn("27.11.2026 12:54 МСК", card["text"])
         self.assertIn("Статус при последнем сборе: неизвестно", card["text"])
+
+    def test_flru_collects_orders_with_safe_links_and_explicit_dates(self):
+        def card(number, kind, url):
+            return f'''<div id="project-item{number}">
+                <h2><a id="prj_name_{number}" href="{url}">Настройка сайта</a></h2>
+                <div class="b-post__price">500 ₽ за час</div>
+                <div class="b-post__body"><div class="b-post__txt">Настроить <b>каталог</b></div></div>
+                <div class="b-post__foot">
+                    <span class="b-post__bold">{kind}</span>
+                    <time datetime="2026-12-04T10:15:00+03:00">15 минут назад</time>
+                </div>
+            </div>'''
+        valid = card(1, "Заказ", "/projects/1/nastrojka.html?from=feed#form")
+        vacancy = card(2, "Вакансия (Москва)", "/projects/2/vakansiya.html")
+        external = card(3, "Заказ", "https://example.org/projects/3/zakaz.html")
+        rows = parser.parse_flru('<main id="projects-list">' + valid + vacancy + external + '</main>')
+        self.assertEqual(rows, [("Настройка сайта", "https://www.fl.ru/projects/1/nastrojka.html",
+                                "500 ₽ / час", "Настроить каталог", "2026-12-04T10:15:00+03:00", "unknown")])
+        with self.assertRaises(ValueError):
+            parser.parse_flru("<h1>Доступ ограничен</h1>")
 
     def test_schema_upgrade_preserves_saved_order_and_found_time(self):
         connection = sqlite3.connect(self.database)
@@ -62,6 +82,7 @@ class OrderDetailsTests(unittest.TestCase):
         self.assertEqual(bot.format_publication(None), "не указано")
         self.assertEqual(bot.format_publication("вчера"), "не указано")
         self.assertEqual(bot.format_publication("2026-11-27T12:00:00+00:00"), "27.11.2026 15:00 МСК")
+        self.assertEqual(bot.format_publication("2026-12-01T22:30:00Z"), "02.12.2026 01:30 МСК")
         self.assertIsNone(parser.publication_date("вчера"))
 
     def test_absence_from_feed_does_not_mean_closed(self):

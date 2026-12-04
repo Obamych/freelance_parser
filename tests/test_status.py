@@ -23,6 +23,8 @@ class StatusTests(unittest.TestCase):
             if url == parser.KWORK_URL and kwork_error:
                 response = Mock(status_code=401)
                 raise requests.HTTPError(response=response)
+            if url == parser.FLRU_URL:
+                raise requests.HTTPError(response=Mock(status_code=403))
             return Mock(text="page")
 
         with patch("collector.parser.requests.get", side_effect=get):
@@ -48,6 +50,7 @@ class StatusTests(unittest.TestCase):
         self.assertEqual(first["added"], 1)
         self.assertEqual(first["sources"]["Kwork"]["found"], 1)
         self.assertEqual(first["sources"]["Freelance.ru"]["found"], 0)
+        self.assertEqual(first["sources"]["FL.ru"]["error"], "Ошибка HTTP 403")
         self.assertTrue(self.collect())
         self.assertEqual(read_status(self.database)["collection"]["added"], 0)
         self.assertIn("Kwork: получено 1", self.status_reply())
@@ -70,6 +73,18 @@ class StatusTests(unittest.TestCase):
         self.assertTrue(all(source["last_success"] is None for source in collection["sources"].values()))
         self.assertIn("Не удалось загрузить страницу", self.status_reply())
 
+    def test_freelance_pages_follow_links_and_skip_duplicates(self):
+        def page(ids, next_number):
+            cards = "".join(f'<a class="task-card__title-link" href="/task/view/{i}">Заказ {i}</a>' for i in ids)
+            return Mock(text=cards + f'<a href="/task?page={next_number}">»</a>')
+        pages = [page([1, 2], 2), page([2, 3], 3), page([4], 4)]
+        with patch("collector.parser.requests.get", side_effect=pages) as get:
+            rows = parser.load_orders("Freelance.ru", parser.FREELANCE_URL, parser.parse_freelance)
+        self.assertEqual([row[0] for row in rows], ["Заказ 1", "Заказ 2", "Заказ 3", "Заказ 4"])
+        self.assertEqual([call.args[0] for call in get.call_args_list], [parser.FREELANCE_URL + end for end in ("", "?page=2", "?page=3")])
+        self.assertIsNone(parser.next_freelance_page('<a href="https://example.org/task?page=2">2</a>', 1))
+        with patch("collector.parser.requests.get", side_effect=[pages[0], requests.ConnectionError()]):
+            self.assertIsNone(parser.load_orders("Freelance.ru", parser.FREELANCE_URL, parser.parse_freelance))
     def test_worker_error_and_next_attempt_are_saved(self):
         def save(name, values, database=None):
             update_status(name, values, self.database)

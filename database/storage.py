@@ -2,6 +2,7 @@ import json
 import sqlite3
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from settings.sources import SOURCES
 
 DATABASE = Path(__file__).resolve().parents[1] / "orders.sqlite3"
 
@@ -61,7 +62,7 @@ def save_orders(orders, database=DATABASE, checked_sources=()):
     finally:
         connection.close()
 
-def read_orders(database=DATABASE, favorite_chat=None):
+def read_orders(database=DATABASE, favorite_chat=None, hidden_chat=None):
     if not database.exists():
         return []
     address = database.resolve().as_uri() + "?mode=ro"
@@ -86,6 +87,13 @@ def read_orders(database=DATABASE, favorite_chat=None):
             condition = "favorites.chat_id = ?"
             parameters = (favorite_chat,)
             sort = "favorites.added_at DESC, orders.rowid DESC"
+        elif hidden_chat is not None:
+            if not connection.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'hidden_orders'").fetchone():
+                return []
+            join = "JOIN hidden_orders ON hidden_orders.url = orders.url"
+            condition = "hidden_orders.chat_id = ?"
+            parameters = (hidden_chat,)
+            sort = "hidden_orders.hidden_at DESC, orders.rowid DESC"
         rows = connection.execute(f"""
             SELECT orders.rowid, title, orders.url, {budget_column}, {time_column}, last_seen, is_current, {extra_columns}
             FROM orders {join} WHERE {condition}
@@ -97,6 +105,127 @@ def read_orders(database=DATABASE, favorite_chat=None):
     for number, title, url, budget, found_at, last_seen, is_current, description, published_at, status in rows:
         orders.append({"id": number, "title": title, "url": url, "budget": budget, "found_at": found_at, "last_seen": last_seen, "is_current": bool(is_current), "description": description, "published_at": published_at, "status": status or "unknown"})
     return orders
+
+def record_feed_visit(chat_id, visit_id, database=DATABASE):
+    connection = sqlite3.connect(database)
+    try:
+        connection.execute("BEGIN IMMEDIATE")
+        connection.execute("""
+            CREATE TABLE IF NOT EXISTS feed_visits (
+                chat_id INTEGER PRIMARY KEY, visit_id TEXT NOT NULL,
+                latest_id INTEGER NOT NULL, previous_id INTEGER
+            )
+        """)
+        row = connection.execute("SELECT visit_id, latest_id, previous_id FROM feed_visits WHERE chat_id = ?", (chat_id,)).fetchone()
+        if row and row[0] == visit_id:
+            return row[2]
+        previous = row[1] if row else None
+        latest_id = 0
+        if order_columns(connection):
+            latest_id = connection.execute("SELECT coalesce(max(rowid), 0) FROM orders").fetchone()[0]
+        connection.execute("INSERT OR REPLACE INTO feed_visits (chat_id, visit_id, latest_id, previous_id) VALUES (?, ?, ?, ?)", (chat_id, visit_id, latest_id, previous))
+        connection.commit()
+        return previous
+    finally:
+        connection.close()
+
+def read_feed_filters(chat_id, database=DATABASE):
+    if not database.exists():
+        return {}
+    connection = sqlite3.connect(database.resolve().as_uri() + "?mode=ro", uri=True)
+    try:
+        if not connection.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'feed_filters'").fetchone():
+            return {}
+        rows = connection.execute("SELECT section, data FROM feed_filters WHERE chat_id = ?", (chat_id,))
+        return {section: json.loads(data) for section, data in rows}
+    finally:
+        connection.close()
+
+def save_feed_filters(chat_id, section, filters, database=DATABASE):
+    connection = sqlite3.connect(database)
+    try:
+        connection.execute("""
+            CREATE TABLE IF NOT EXISTS feed_filters (
+                chat_id INTEGER NOT NULL, section TEXT NOT NULL, data TEXT NOT NULL,
+                PRIMARY KEY (chat_id, section)
+            )
+        """)
+        connection.execute("""
+            INSERT INTO feed_filters (chat_id, section, data) VALUES (?, ?, ?)
+            ON CONFLICT (chat_id, section) DO UPDATE SET data = excluded.data
+        """, (chat_id, section, json.dumps(filters, ensure_ascii=False)))
+        connection.commit()
+    finally:
+        connection.close()
+
+def hidden_order_urls(chat_id, database=DATABASE):
+    if not database.exists():
+        return set()
+    connection = sqlite3.connect(database.resolve().as_uri() + "?mode=ro", uri=True)
+    try:
+        if not connection.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'hidden_orders'").fetchone():
+            return set()
+        return {row[0] for row in connection.execute("SELECT url FROM hidden_orders WHERE chat_id = ?", (chat_id,))}
+    finally:
+        connection.close()
+
+def set_order_hidden(chat_id, order_id, hidden, database=DATABASE):
+    connection = sqlite3.connect(database)
+    try:
+        connection.execute("BEGIN IMMEDIATE")
+        if not order_columns(connection):
+            raise ValueError("Заказ не найден")
+        row = connection.execute("SELECT url FROM orders WHERE rowid = ?", (order_id,)).fetchone()
+        if row is None:
+            raise ValueError("Заказ не найден")
+        connection.execute("""
+            CREATE TABLE IF NOT EXISTS hidden_orders (
+                chat_id INTEGER NOT NULL, url TEXT NOT NULL, hidden_at TEXT NOT NULL,
+                PRIMARY KEY (chat_id, url)
+            )
+        """)
+        if hidden:
+            now = datetime.now(timezone.utc).isoformat(timespec="seconds")
+            connection.execute("INSERT INTO hidden_orders VALUES (?, ?, ?) ON CONFLICT DO NOTHING", (chat_id, row[0], now))
+        else:
+            connection.execute("DELETE FROM hidden_orders WHERE chat_id = ? AND url = ?", (chat_id, row[0]))
+        connection.commit()
+    finally:
+        connection.close()
+
+def responded_order_urls(chat_id, database=DATABASE):
+    if not database.exists():
+        return set()
+    connection = sqlite3.connect(database.resolve().as_uri() + "?mode=ro", uri=True)
+    try:
+        if not connection.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'order_responses'").fetchone():
+            return set()
+        return {row[0] for row in connection.execute("SELECT url FROM order_responses WHERE chat_id = ?", (chat_id,))}
+    finally:
+        connection.close()
+
+def set_order_responded(chat_id, order_id, responded, database=DATABASE):
+    connection = sqlite3.connect(database)
+    try:
+        connection.execute("BEGIN IMMEDIATE")
+        if not order_columns(connection):
+            raise ValueError("Заказ не найден")
+        row = connection.execute("SELECT url FROM orders WHERE rowid = ?", (order_id,)).fetchone()
+        if row is None:
+            raise ValueError("Заказ не найден")
+        connection.execute("""
+            CREATE TABLE IF NOT EXISTS order_responses (
+                chat_id INTEGER NOT NULL, url TEXT NOT NULL,
+                PRIMARY KEY (chat_id, url)
+            )
+        """)
+        if responded:
+            connection.execute("INSERT INTO order_responses VALUES (?, ?) ON CONFLICT DO NOTHING", (chat_id, row[0]))
+        else:
+            connection.execute("DELETE FROM order_responses WHERE chat_id = ? AND url = ?", (chat_id, row[0]))
+        connection.commit()
+    finally:
+        connection.close()
 
 def favorite_urls(chat_id, database=DATABASE):
     if not database.exists():
@@ -223,7 +352,7 @@ def set_notifications_paused(chat_id, paused, database=DATABASE):
         connection.close()
 
 def set_notification_filters(chat_id, source=None, keywords=None, database=DATABASE):
-    if source is not None and source not in ("all", "kwork", "freelance"):
+    if source is not None and source != "all" and source not in SOURCES:
         raise ValueError("Выбери Kwork, Freelance.ru или обе биржи.")
     if keywords is not None:
         if len(keywords) > 300:

@@ -1,17 +1,13 @@
 import sqlite3
 from html import escape
-from typing import Literal
 import uvicorn
 from fastapi import FastAPI, HTTPException, Query
 from fastapi.responses import HTMLResponse
 from database.storage import favorite_urls, get_notification_settings, read_orders, read_status, set_favorite, set_notification_filters, set_notifications_paused
 from settings.config import API_HOST, get_api_port, get_chat_id
+from settings.sources import NotificationSource, SOURCES, SourceFilter
 
 app = FastAPI()
-SOURCES = {
-    "kwork": ("https://kwork.ru/", "Kwork"),
-    "freelance": ("https://freelance.ru/", "Freelance.ru"),
-}
 
 def source_name(order):
     for prefix, label in SOURCES.values():
@@ -19,23 +15,29 @@ def source_name(order):
             return {**order, "source": label}
     return {**order, "source": "Неизвестен"}
 
+def filter_orders(orders, q, source):
+    source_ids = (source,) if isinstance(source, str) else source
+    prefixes = tuple(SOURCES[key][0] for key in source_ids if key)
+    query = q.strip().casefold()
+    titles = []
+    descriptions = []
+    for order in orders:
+        if prefixes and not order["url"].startswith(prefixes):
+            continue
+        if query in order["title"].casefold():
+            titles.append(order)
+        elif query in (order.get("description") or "").casefold():
+            descriptions.append(order)
+    return titles + descriptions
+
 def find_orders(q, source):
     try:
-        orders = read_orders()
+        return [source_name(order) for order in filter_orders(read_orders(), q, source)]
     except sqlite3.Error:
         raise HTTPException(status_code=503, detail="Не удалось прочитать заказы из базы") from None
-    query = q.strip().casefold()
-    found = []
-    for order in orders:
-        if query not in order["title"].casefold():
-            continue
-        if source and not order["url"].startswith(SOURCES[source][0]):
-            continue
-        found.append(source_name(order))
-    return found
 
 @app.get("/", response_class=HTMLResponse, include_in_schema=False)
-def home(q: str = Query(default="", max_length=100), source: Literal["", "kwork", "freelance"] = ""):
+def home(q: str = Query(default="", max_length=100), source: SourceFilter = ""):
     orders = find_orders(q, source)
     items = []
     for order in orders:
@@ -51,8 +53,10 @@ def home(q: str = Query(default="", max_length=100), source: Literal["", "kwork"
         content = "<p>По этим условиям заказы не найдены.</p>"
     else:
         content = "<p>Свежих заказов пока нет. Запусти parser.py, чтобы обновить список.</p>"
-    kwork_selected = "selected" if source == "kwork" else ""
-    freelance_selected = "selected" if source == "freelance" else ""
+    options = "".join(
+        f'<option value="{key}" {"selected" if source == key else ""}>{label}</option>'
+        for key, (_, label) in SOURCES.items()
+    )
     return f"""<!doctype html>
 <html lang="ru">
 <head>
@@ -69,13 +73,12 @@ def home(q: str = Query(default="", max_length=100), source: Literal["", "kwork"
 <body>
     <h1>Заказы с бирж</h1>
     <form method="get" action="/">
-        <label for="q">Название</label>
+        <label for="q">Название или описание</label>
         <input type="search" id="q" name="q" maxlength="100" value="{escape(q)}">
         <label for="source">Биржа</label>
         <select id="source" name="source">
             <option value="">Все</option>
-            <option value="kwork" {kwork_selected}>Kwork</option>
-            <option value="freelance" {freelance_selected}>Freelance.ru</option>
+            {options}
         </select>
         <button type="submit">Найти</button>
         <a href="/">Сбросить</a>
@@ -117,7 +120,7 @@ def notification_settings(chat_id: int):
 @app.post("/notification-filters/{chat_id}")
 def change_notification_filters(
     chat_id: int,
-    source: Literal["all", "kwork", "freelance"] | None = Query(default=None),
+    source: NotificationSource | None = Query(default=None),
     keywords: str | None = Query(default=None, max_length=300),
 ):
     check_notification_owner(chat_id)
@@ -143,7 +146,7 @@ def change_notifications(chat_id: int, paused: bool = Query(...)):
 @app.get("/orders")
 def get_orders(
     q: str = Query(default="", max_length=100),
-    source: Literal["", "kwork", "freelance"] = "",
+    source: SourceFilter = "",
     limit: int | None = Query(default=None, ge=1, le=100),
     chat_id: int | None = Query(default=None, gt=0),
 ):

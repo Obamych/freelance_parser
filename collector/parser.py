@@ -9,6 +9,7 @@ from database.storage import DATABASE, read_status, save_orders, update_status
 
 KWORK_URL = "https://kwork.ru/projects"
 FREELANCE_URL = "https://freelance.ru/task"
+FLRU_URL = "https://www.fl.ru/projects/"
 
 def plain_text(value):
     if not isinstance(value, str):
@@ -96,13 +97,72 @@ def parse_freelance(html):
         raise ValueError("Ссылки на заказы не найдены")
     return orders
 
+def parse_flru(html):
+    soup = BeautifulSoup(html, "html.parser")
+    cards = soup.select('#projects-list [id^="project-item"]')
+    if not cards:
+        raise ValueError("Карточки FL.ru не найдены")
+    orders = []
+    seen_orders = False
+    for card in cards:
+        footer = card.select_one(".b-post__foot .b-post__bold")
+        if not footer or footer.get_text(" ", strip=True).casefold().split(" (", 1)[0] != "заказ":
+            continue
+        seen_orders = True
+        project_id = card["id"].removeprefix("project-item")
+        link = card.find("a", id=f"prj_name_{project_id}", href=True)
+        if not re.fullmatch(r"[1-9][0-9]*", project_id) or not link:
+            continue
+        try:
+            address = urlsplit(urljoin(FLRU_URL, link["href"]))
+        except ValueError:
+            continue
+        title = link.get_text(" ", strip=True)
+        if not title or address.scheme not in ("https", "http") or address.netloc not in ("fl.ru", "www.fl.ru"):
+            continue
+        if not re.fullmatch(rf"/projects/{project_id}/[^/]+\.html", address.path):
+            continue
+        price = card.select_one(".b-post__price")
+        budget = " ".join(price.get_text(" ", strip=True).split()) if price else ""
+        if budget.endswith(" за час"):
+            budget = budget.removesuffix(" за час") + " / час"
+        description = card.select_one(".b-post__body .b-post__txt")
+        date = card.select_one(".b-post__foot time[datetime], .b-post__foot .text-gray-opacity-4[title]")
+        value = (date.get("datetime") or date.get("title")) if date else None
+        published = publication_date(value) or publication_date(value, "%d.%m.%Y %H:%M")
+        orders.append((title, urljoin(FLRU_URL, address.path), budget or None, plain_text(str(description)) if description else None, published, "unknown"))
+    if not orders and (seen_orders or not soup.select_one("#projects-list .b-post__foot .b-post__bold")):
+        raise ValueError("Не удалось прочитать заказы FL.ru")
+    return orders
+
+def next_freelance_page(html, current_page):
+    next_url = f"{FREELANCE_URL}?page={current_page + 1}"
+    soup = BeautifulSoup(html, "html.parser")
+    for link in soup.select("a[href]"):
+        if link.get_text(strip=True) not in (str(current_page + 1), "»") and "next" not in link.get("rel", []):
+            continue
+        if urljoin(FREELANCE_URL, link["href"]) == next_url:
+            return next_url
+    return None
+
 def load_orders(name, url, parse, result=None):
     if result is None:
         result = {}
     try:
-        response = requests.get(url, timeout=10)
-        response.raise_for_status()
-        orders = parse(response.text)
+        by_url = {}
+        page_url = url
+        for page in range(1, 4):
+            response = requests.get(page_url, timeout=10)
+            response.raise_for_status()
+            for order in parse(response.text):
+                by_url.setdefault(order[1], order)
+            result["pages"] = page
+            if url != FREELANCE_URL or page == 3:
+                break
+            page_url = next_freelance_page(response.text, page)
+            if not page_url:
+                break
+        orders = list(by_url.values())
     except requests.HTTPError as error:
         result["error"] = f"Ошибка HTTP {error.response.status_code}"
         print(f"{name}: {result['error']}")
@@ -126,7 +186,7 @@ def main(database=DATABASE):
     except (sqlite3.Error, ValueError):
         previous = {}
     results = {}
-    for name, url, parse in (("Kwork", KWORK_URL, parse_kwork), ("Freelance.ru", FREELANCE_URL, parse_freelance)):
+    for name, url, parse in (("Kwork", KWORK_URL, parse_kwork), ("Freelance.ru", FREELANCE_URL, parse_freelance), ("FL.ru", FLRU_URL, parse_flru)):
         result = {"found": None, "error": None, "last_success": previous.get(name, {}).get("last_success")}
         batch = load_orders(name, url, parse, result)
         result["checked_at"] = datetime.now(timezone.utc).isoformat(timespec="seconds")
